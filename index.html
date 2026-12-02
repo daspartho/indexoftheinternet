@@ -170,22 +170,25 @@ function cellAt(px, py) {
   return { x, y, left };
 }
 
+let centre = null;                                        // the place in the middle, kept there when the window changes size
 function resize() {
   dpr = devicePixelRatio || 1;
   cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(height() * dpr);
   cv.style.width = innerWidth + 'px'; cv.style.height = height() + 'px';
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.font = FONT;
   CHW = Math.round(ctx.measureText('m').width * dpr) / dpr;
-  redraw();
+  if (centre) goRow(centre.y, centre.x); else redraw();
 }
 let frameId = 0;
 const redraw = () => { if (!frameId) frameId = requestAnimationFrame(() => { frameId = 0; draw(); }); };
 function draw() {
   const snap = v => Math.round(v * dpr) / dpr;           // whole device pixels
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, innerWidth, height());
+  if (!centre) return;                                    // blank until the opening place is chosen
   ctx.font = FONT;
   const rows = Math.ceil((height() + fy) / ROW) + 1, mx = innerWidth / 2, my = height() / 2;
   const mid = cellAt(mx, my);
+  if (mid.y >= 0n) centre = { x: mid.x, y: mid.y };
   wanted = [];
   let lastX = camX;
   for (let r = 0; r < rows; r++) {
@@ -250,6 +253,7 @@ function goRow(y, x) {
   if (y >= ROWS) y = ROWS - 1n;
   if (x < 0n) x = 0n;
   if (x >= E) x = E - 1n;
+  centre = { x, y };
   camY = y - BigInt(Math.floor(height() / 2 / ROW)); fy = 0;
   room = nameAtRow(y).length + 1;
   camX = x; setAcross(colW(x) / 2 - innerWidth / 2);     // that place in the middle
@@ -258,22 +262,26 @@ function goRow(y, x) {
 const randomBig = bytes => { let r = 0n; for (const b of crypto.getRandomValues(new Uint8Array(bytes))) r = (r << 8n) | BigInt(b); return r; };
 
 // ---- search ----
-// Typing an address goes there.
-function go(v) {
+// Read an address as a place on the sheet: [name, ending], or null if it can't exist.
+function placeOf(v) {
   v = v.trim().toLowerCase();
   // Let the browser read it as a web address: this handles capitals, ports, paths, a trailing dot,
   // and turns names in other scripts (münchen.de) into the form DNS uses (xn--mnchen-3ya.de).
   let host;
   try { host = new URL(/^[a-z][a-z0-9+.-]*:\/\//.test(v) ? v : 'https://' + v.replace(/\s+/g, '')).hostname.replace(/\.$/, ''); }
-  catch { return false; }
+  catch { return null; }
   let labels = host.split('.');
   if (labels[0] === 'www' && labels.length > 2) labels = labels.slice(1);
   if (labels.length === 1) labels.push('com');            // just a name: .com
   // Deeper addresses (blog.partho.world) go to the place they belong to (partho.world).
   const [s, t] = labels.slice(-2);
-  if (!possible(s) || !ENDINGS.includes(t)) return false;
-  goRow(rowOf(s), BigInt(ENDINGS.indexOf(t)));
-  return true;
+  return possible(s) && ENDINGS.includes(t) ? [s, t] : null;
+}
+// Typing an address goes there.
+function go(v) {
+  const p = placeOf(v);
+  if (p) goRow(rowOf(p[0]), BigInt(ENDINGS.indexOf(p[1])));
+  return !!p;
 }
 let noteT;
 function note(el, text) {
@@ -342,12 +350,15 @@ addEventListener('keydown', e => {
 });
 addEventListener('resize', resize);
 
-// Open somewhere random: any ending, and a name of 1 to 6 characters, the lengths where people live
-// (in a sample of 400 random 7-letter .com names, none was registered).
+// Open where the visitor came from: the site that linked here (news.ycombinator.com opens at ycombinator.com).
+// Opened directly: a random name of 3 letters under .com, .net, .org, .xyz or .lol.
 resize();
-{
-  const L = 1 + Number(randomBig(4) % 6n);
-  goRow(firstRowOf(L) + randomBig(16) % OF_LENGTH[L], randomBig(4) % E);
+let from = '';
+try { from = new URL(document.referrer).hostname; } catch {}
+if (!from.includes('.') || !go(from)) {
+  const t = ['com', 'net', 'org', 'xyz', 'lol'][Number(randomBig(4) % 5n)];
+  const n = Array.from({ length: 3 }, () => A[Number(randomBig(4) % 26n)]).join('');     // a-z only
+  goRow(rowOf(n), BigInt(ENDINGS.indexOf(t)));
 }
 </script>
 </body>
