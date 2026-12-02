@@ -6,7 +6,7 @@
 <title>index of the internet</title>
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#fff;color:#1d1d1f;font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
-canvas{position:fixed;top:0;left:0;display:block;cursor:grab;touch-action:none}
+canvas{position:absolute;top:0;left:0;display:block;cursor:grab;touch-action:none}
 canvas.drag{cursor:grabbing}
 canvas.link{cursor:pointer}
 /* the sheet ends at a plain bar: the place in the middle of the sheet on the left, its two numbers on the right (across, then down); all editable */
@@ -133,8 +133,8 @@ const askSoon = () => { if (!askT) askT = setTimeout(() => { askT = 0; ask(); },
 // ---- the sheet ----
 const cv = document.getElementById('cv'), ctx = cv.getContext('2d', { alpha: false });     // a solid canvas keeps text crisp
 const goEl = document.getElementById('go'), rowEl = document.getElementById('row'), colEl = document.getElementById('col');
-const FONT = '15px ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace';
-const ROW = 34, BASELINE = 22, BAR = 45;
+const FONT = '15px Menlo, monospace';
+const ROW = 34, BASELINE = 22, BAR = 44;                  // BAR: the height of the bar below
 const height = () => innerHeight - BAR;                   // the sheet ends where the bar begins
 let dpr = 1, CHW = 9;                                     // CHW: width of one character, on whole device pixels
 // Each character sits on its own whole-pixel slot, so every letter is equally sharp.
@@ -171,12 +171,17 @@ function cellAt(px, py) {
 }
 
 let centre = null;                                        // the place in the middle, kept there when the window changes size
+let densityQuery = null;
 function resize() {
   dpr = devicePixelRatio || 1;
   cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(height() * dpr);
   cv.style.width = innerWidth + 'px'; cv.style.height = height() + 'px';
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.font = FONT;
   CHW = Math.round(ctx.measureText('m').width * dpr) / dpr;
+  // Moving the window to a screen with a different pixel density doesn't count as a resize, so listen for that too.
+  densityQuery?.removeEventListener('change', resize);
+  densityQuery = matchMedia(`(resolution: ${dpr}dppx)`);
+  densityQuery.addEventListener('change', resize);
   if (centre) goRow(centre.y, centre.x); else redraw();
 }
 let frameId = 0;
