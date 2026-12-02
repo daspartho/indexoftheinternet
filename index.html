@@ -23,7 +23,7 @@ canvas.link{cursor:pointer}
 <script type="module">
 // Every place anyone could claim on the internet: every possible name under every ending.
 // Rows: every possible name in order, shorter first, then alphabetical, going down to the last 63-character name.
-// Columns: the endings (top-level domains) in the same order, shorter first, then alphabetical, wrapping around.
+// Columns: the endings (top-level domains) in the same order, shorter first, then alphabetical, going across to the last one.
 
 // ---- names ----
 // A name has 1 to 63 characters from a-z, 0-9 and hyphen; no hyphen first or last, and no hyphens in
@@ -75,8 +75,7 @@ catch { document.body.textContent = 'could not reach iana.org for the list of en
 const ENDINGS = endingsText.split('\n').map(l => l.trim().toLowerCase()).filter(l => l && !l.startsWith('#'))
   .sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
 const E = BigInt(ENDINGS.length);
-const wrap = x => Number(((x % E) + E) % E);
-const endingAt = x => ENDINGS[wrap(x)];
+const endingAt = x => x >= 0n && x < E ? ENDINGS[Number(x)] : null;   // left of the first ending or past the last: nothing
 
 // ---- is anyone there: DNS, asked from the page through two public services in turn ----
 const live = new Map();                                   // 'name.ending' -> true (someone is there) | false
@@ -135,7 +134,7 @@ const askSoon = () => { if (!askT) askT = setTimeout(() => { askT = 0; ask(); },
 const cv = document.getElementById('cv'), ctx = cv.getContext('2d', { alpha: false });     // a solid canvas keeps text crisp
 const goEl = document.getElementById('go'), rowEl = document.getElementById('row'), colEl = document.getElementById('col');
 const FONT = '15px ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace';
-const ROW = 34, BASELINE = 22, BAR = 45, ABOVE = 2;        // ABOVE: empty rows above the first name
+const ROW = 34, BASELINE = 22, BAR = 45;
 const height = () => innerHeight - BAR;                   // the sheet ends where the bar begins
 let dpr = 1, CHW = 9;                                     // CHW: width of one character, on whole device pixels
 // Each character sits on its own whole-pixel slot, so every letter is equally sharp.
@@ -156,7 +155,7 @@ function nameAtRow(y) {
 // Only two lengths are ever on screen at once, so the next length already fits; the room grows or shrinks only when
 // the boundary between lengths crosses the middle of the screen, keeping the middle column where it is.
 let room = 2;
-const colW = x => (room + 1 + endingAt(x).length + 2) * CHW;
+const colW = x => (room + 1 + (endingAt(x) || '').length + 2) * CHW;
 const middleRow = () => camY + BigInt(Math.floor((height() / 2 + fy) / ROW));
 // Put the left edge of the view `px` pixels into column camX, carrying into neighbouring columns as needed.
 function setAcross(px) {
@@ -195,6 +194,7 @@ function draw() {
     const py = snap(r * ROW - fy);
     for (let x = camX, left = -fx * colW(camX); left < innerWidth; left += colW(x), x++) {
       lastX = x;
+      if (endingAt(x) === null) continue;
       const h = n + '.' + endingAt(x), px = snap(left), there = live.get(h);
       // Like any page of text: black. Someone there: a link, blue and underlined, purple once visited.
       // Not asked yet: grey.
@@ -207,6 +207,7 @@ function draw() {
   // Also ask about a screen above and below and three endings either side, so places are ready before you get there.
   for (let x = camX - 3n; x <= lastX + 3n; x++) {
     const t = endingAt(x), dx = Number(x - mid.x) * 140;
+    if (t === null) continue;
     for (let r = -rows; r < 2 * rows; r++) {
       if (r >= 0 && r < rows && x >= camX && x <= lastX) continue;
       const y = camY + BigInt(r), n = nameAtRow(y);
@@ -218,9 +219,9 @@ function draw() {
   wanted.sort((a, b) => a.dist - b.dist);
   // The bar shows the place in the middle of the sheet and its two numbers: across (which ending), then down (which name).
   // Fields being edited are left alone.
-  const mn = nameAtRow(mid.y);
+  const mn = endingAt(mid.x) && nameAtRow(mid.y);
   if (document.activeElement !== goEl && !goEl.classList.contains('bad')) goEl.value = mn ? mn + '.' + endingAt(mid.x) : '';
-  if (document.activeElement !== colEl) colEl.value = mn ? wrap(mid.x) + 1 : '';
+  if (document.activeElement !== colEl) colEl.value = mn ? (mid.x + 1n).toString() : '';
   if (document.activeElement !== rowEl) rowEl.value = mn ? (mid.y + 1n).toString() : '';
   askSoon();
 }
@@ -229,22 +230,27 @@ function pan(dx, dy) {
   fy += dy;
   const ky = Math.floor(fy / ROW);
   camY += BigInt(ky); fy -= ky * ROW;
-  const top = -BigInt(ABOVE), bottom = ROWS - 1n - BigInt(Math.floor(height() / 2 / ROW));   // stop with the last name mid-screen
+  // Every edge stops with the outermost place in the middle of the screen, where going to it would put it.
+  const half = BigInt(Math.floor(height() / 2 / ROW)), top = -half, bottom = ROWS - 1n - half;
   if (camY < top) { camY = top; fy = 0; }
-  if (camY > bottom) { camY = bottom; fy = 0; }
+  if (camY > bottom || (camY === bottom && fy > 0)) { camY = bottom; fy = 0; }
   const want = (nameAtRow(middleRow()) || 'a').length + 1;
   if (want !== room) {                                    // a boundary crossed the middle: resize around the middle column
     const c = cellAt(innerWidth / 2, 0);
     room = want; camX = c.x; setAcross(-c.left);
   }
   setAcross(fx * colW(camX) + dx);
+  const m = cellAt(innerWidth / 2, 0), into = innerWidth / 2 - m.left;   // how far the middle of the screen is into its column
+  const past = m.x < 0n || (m.x === 0n && into < colW(0n) / 2) ? 0n : m.x >= E || (m.x === E - 1n && into > colW(E - 1n) / 2) ? E - 1n : null;
+  if (past !== null) { camX = past; setAcross(colW(camX) / 2 - innerWidth / 2); }
   redraw();
 }
 function goRow(y, x) {
   if (y < 0n) y = 0n;
   if (y >= ROWS) y = ROWS - 1n;
+  if (x < 0n) x = 0n;
+  if (x >= E) x = E - 1n;
   camY = y - BigInt(Math.floor(height() / 2 / ROW)); fy = 0;
-  if (camY < -BigInt(ABOVE)) camY = -BigInt(ABOVE);
   room = nameAtRow(y).length + 1;
   camX = x; setAcross(colW(x) / 2 - innerWidth / 2);     // that place in the middle
   redraw();
@@ -283,7 +289,7 @@ goEl.addEventListener('keydown', e => {
   if (!ok) note(goEl, "that place can't exist");
   redraw();
 });
-// Typing the two numbers goes there: across = which ending (1 onwards, wrapping around), down = which name (1 = the first).
+// Typing the two numbers goes there: across = which ending (1 = the first), down = which name (1 = the first).
 for (const el of [rowEl, colEl]) el.addEventListener('keydown', e => {
   e.stopPropagation();
   if (e.key === 'Escape') { el.blur(); redraw(); return; }
@@ -305,12 +311,12 @@ cv.addEventListener('pointermove', e => {
     return;
   }
   const c = cellAt(e.clientX, e.clientY), n = nameAtRow(c.y);
-  cv.classList.toggle('link', n !== null && live.get(n + '.' + endingAt(c.x)) === true);
+  cv.classList.toggle('link', n !== null && endingAt(c.x) !== null && live.get(n + '.' + endingAt(c.x)) === true);
 });
 cv.addEventListener('pointerup', e => {
   cv.classList.remove('drag');
   if (down && !moved) {                                   // a click or tap, not a drag: open the place if someone is there
-    const c = cellAt(e.clientX, e.clientY), n = nameAtRow(c.y), h = n && n + '.' + endingAt(c.x);
+    const c = cellAt(e.clientX, e.clientY), n = nameAtRow(c.y), h = n && endingAt(c.x) && n + '.' + endingAt(c.x);
     if (h && live.get(h) === true) {
       visited.add(h); localStorage.setItem('index.visited', JSON.stringify([...visited])); redraw();
       open('https://' + h + '/', '_blank', 'noopener');
