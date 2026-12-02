@@ -69,11 +69,14 @@ function nameAt(r) {
 
 // ---- endings ----
 // The official list of endings, from IANA.
-let endingsText;
-try { endingsText = await (await fetch('https://data.iana.org/TLD/tlds-alpha-by-domain.txt')).text(); }
-catch { document.body.textContent = 'could not reach iana.org for the list of endings. try again when you are online.'; throw 0; }
-const ENDINGS = endingsText.split('\n').map(l => l.trim().toLowerCase()).filter(l => l && !l.startsWith('#'))
-  .sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
+let ENDINGS;
+try {
+  const r = await fetch('https://data.iana.org/TLD/tlds-alpha-by-domain.txt');
+  if (!r.ok) throw 0;
+  ENDINGS = (await r.text()).split('\n').map(l => l.trim().toLowerCase()).filter(l => /^[a-z0-9-]+$/.test(l))
+    .sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
+  if (!ENDINGS.length) throw 0;
+} catch { document.body.textContent = 'could not reach iana.org for the list of endings. try again when you are online.'; throw 0; }
 const E = BigInt(ENDINGS.length);
 const endingAt = x => x >= 0n && x < E ? ENDINGS[Number(x)] : null;   // left of the first ending or past the last: nothing
 
@@ -91,7 +94,10 @@ const answersAll = new Map();
 const isWildcard = t => {
   if (!answersAll.has(t)) {
     const nonsense = Array.from(crypto.getRandomValues(new Uint8Array(24)), b => A[b % 26]).join('');
-    answersAll.set(t, dns(nonsense + '.' + t, 'A').then(j => j.Status === 0 && (j.Answer || []).length > 0, () => false));
+    answersAll.set(t, dns(nonsense + '.' + t, 'A').then(j => {
+      if (!clear(j)) throw 0;
+      return j.Status === 0 && (j.Answer || []).length > 0;
+    }).catch(e => { answersAll.delete(t); throw e; }));          // no clear answer: test again next time
   }
   return answersAll.get(t);
 };
@@ -110,16 +116,20 @@ async function check(h) {
       const a = await dns(h, 'A');
       if (!clear(a)) throw 0;
       there = a.Status === 0 && has(a, 1);
-      if (!there && a.Status === 0) { const b = await dns(h, 'AAAA'); there = b.Status === 0 && has(b, 28); }
+      if (!there && a.Status === 0) {
+        const b = await dns(h, 'AAAA');
+        if (!clear(b)) throw 0;
+        there = b.Status === 0 && has(b, 28);
+      }
     }
     live.set(h, there);
     redraw();
-  } catch { failed.set(h, Date.now()); }
+  } catch { failed.set(h, Date.now()); setTimeout(askSoon, 30000); }
 }
 const asking = new Set(), failed = new Map();             // failed: when a name last got no clear answer
 let active = 0, wanted = [];                              // wanted: places on and around the screen, nearest the middle first
 function ask() {
-  if (Date.now() < pauseUntil) { setTimeout(ask, pauseUntil - Date.now()); return; }
+  if (Date.now() < pauseUntil) { if (!askT) askT = setTimeout(() => { askT = 0; ask(); }, pauseUntil - Date.now()); return; }
   for (const c of wanted) {
     if (active >= 40) break;
     if (live.has(c.h) || asking.has(c.h) || Date.now() - (failed.get(c.h) || 0) < 30000) continue;   // retry after 30 s
@@ -214,7 +224,7 @@ function draw() {
   }
   // Also ask about a screen above and below and three endings either side, so places are ready before you get there.
   for (let x = camX - 3n; x <= lastX + 3n; x++) {
-    const t = endingAt(x), dx = Number(x - mid.x) * 140;
+    const t = endingAt(x), dx = Number(x - mid.x) * colW(mid.x);
     if (t === null) continue;
     for (let r = -rows; r < 2 * rows; r++) {
       if (r >= 0 && r < rows && x >= camX && x <= lastX) continue;
