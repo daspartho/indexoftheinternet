@@ -150,7 +150,8 @@ let dpr = 1, CHW = 9;                                     // CHW: width of one c
 // Each character sits on its own whole-pixel slot, so every letter is equally sharp.
 function write(str, x, y) { for (let i = 0; i < str.length; i++) ctx.fillText(str[i], x + i * CHW, y); }
 // Links you have opened turn purple, as on any web page.
-const visited = new Set(JSON.parse(localStorage.getItem('index.visited') || '[]'));
+let visited;
+try { visited = new Set(JSON.parse(localStorage.getItem('index.visited') || '[]')); } catch { visited = new Set(); }
 
 // The view: camY = row at the top, fy = pixels into it; camX = column at the left, fx = fraction (0..1) into it.
 let camX = 0n, camY = 0n, fx = 0, fy = 0;
@@ -216,7 +217,7 @@ function draw() {
       const h = n + '.' + endingAt(x), px = snap(left), there = live.get(h);
       // Like any page of text: black. Someone there: a link, blue and underlined, purple once visited.
       // Not asked yet: grey.
-      ctx.fillStyle = there === true ? (visited.has(h) ? '#551a8b' : '#0000ee') : there === false ? '#1d1d1f' : '#c7c7cc';
+      ctx.fillStyle = there === true ? (visited.has(h) ? '#800080' : '#0000ee') : there === false ? '#1d1d1f' : '#c7c7cc';
       write(h, px, py + BASELINE);
       if (there === true) ctx.fillRect(px, py + BASELINE + 3, h.length * CHW, 1);
       wanted.push({ h, dist: (px - mx) ** 2 + (py - my) ** 2 });
@@ -325,7 +326,10 @@ for (const el of [goEl, rowEl, colEl]) el.addEventListener('focus', () => el.sel
 
 // ---- moving around: mouse, pen and touch alike ----
 let down = null, moved = false;
-cv.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, id: e.pointerId }; moved = false; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointerdown', e => {
+  if (down) { moved = true; return; }                     // a second finger: follow only the first, and don't treat it as a tap
+  down = { x: e.clientX, y: e.clientY, id: e.pointerId }; moved = false; cv.setPointerCapture(e.pointerId);
+});
 cv.addEventListener('pointermove', e => {
   if (down && e.pointerId === down.id) {
     const dx = e.clientX - down.x, dy = e.clientY - down.y;
@@ -337,17 +341,19 @@ cv.addEventListener('pointermove', e => {
   cv.classList.toggle('link', n !== null && endingAt(c.x) !== null && live.get(n + '.' + endingAt(c.x)) === true);
 });
 cv.addEventListener('pointerup', e => {
+  if (!down || e.pointerId !== down.id) return;
   cv.classList.remove('drag');
-  if (down && !moved) {                                   // a click or tap, not a drag: open the place if someone is there
+  if (!moved) {                                          // a click or tap, not a drag: open the place if someone is there
     const c = cellAt(e.clientX, e.clientY), n = nameAtRow(c.y), h = n && endingAt(c.x) && n + '.' + endingAt(c.x);
     if (h && live.get(h) === true) {
-      visited.add(h); localStorage.setItem('index.visited', JSON.stringify([...visited])); redraw();
       open('https://' + h + '/', '_blank', 'noopener');
+      visited.add(h); redraw();
+      try { localStorage.setItem('index.visited', JSON.stringify([...visited])); } catch {}
     }
   }
   down = null;
 });
-cv.addEventListener('pointercancel', () => { cv.classList.remove('drag'); down = null; });
+cv.addEventListener('pointercancel', e => { if (down && e.pointerId === down.id) { cv.classList.remove('drag'); down = null; } });
 cv.addEventListener('wheel', e => {
   e.preventDefault();
   if (e.ctrlKey) return;                                  // a pinch on a trackpad: no zooming, nothing happens
