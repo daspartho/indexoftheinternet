@@ -23,7 +23,7 @@ canvas.link{cursor:pointer}
 <script type="module">
 // Every place anyone could claim on the internet: every possible name under every ending.
 // Rows: every possible name in order, shorter first, then alphabetical, going down to the last 63-character name.
-// Columns: the endings (top-level domains) in alphabetical order, wrapping around.
+// Columns: the endings (top-level domains) in the same order, shorter first, then alphabetical, wrapping around.
 
 // ---- names ----
 // A name has 1 to 63 characters from a-z, 0-9 and hyphen; no hyphen first or last, and no hyphens in
@@ -72,7 +72,8 @@ function nameAt(r) {
 let endingsText;
 try { endingsText = await (await fetch('https://data.iana.org/TLD/tlds-alpha-by-domain.txt')).text(); }
 catch { document.body.textContent = 'could not reach iana.org for the list of endings. try again when you are online.'; throw 0; }
-const ENDINGS = endingsText.split('\n').map(l => l.trim().toLowerCase()).filter(l => l && !l.startsWith('#'));
+const ENDINGS = endingsText.split('\n').map(l => l.trim().toLowerCase()).filter(l => l && !l.startsWith('#'))
+  .sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
 const E = BigInt(ENDINGS.length);
 const wrap = x => Number(((x % E) + E) % E);
 const endingAt = x => ENDINGS[wrap(x)];
